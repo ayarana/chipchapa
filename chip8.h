@@ -24,8 +24,9 @@ public:
 	uint8_t display[64 * 32];   // display (64x32 pixels)
 	uint16_t keypad[16];	
 
-	void loadROM(const std::string& filename);
+	bool loadROM(const std::string& filename);
 	void emulateCycle();
+	void updateTimers();
 	void renderDisplay(SDL_Renderer* renderer, SDL_Texture* texture, const uint8_t* displayBuffer);
 
 	Chip8();

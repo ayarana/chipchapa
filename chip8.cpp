@@ -459,3 +459,16 @@ void Chip8::updateTimers()
 		--sound_timer;
 	}
 }
+
+void Chip8::renderDisplay(SDL_Renderer* renderer, SDL_Texture* texture, const uint8_t* displayBuffer)
+{
+	uint32_t pixels[64 * 32];
+	for (int i = 0; i < 64 * 32; ++i) {
+		pixels[i] = displayBuffer[i] ? 0xFFFFFFFF : 0x000000FF;
+	}
+
+	SDL_UpdateTexture(texture, nullptr, pixels, 64 * sizeof(uint32_t));
+	SDL_RenderClear(renderer);
+	SDL_RenderTexture(renderer, texture, nullptr, nullptr);
+	SDL_RenderPresent(renderer);
+}
