@@ -1,5 +1,8 @@
 #include "chip8.h"
 #include <iostream>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
 
 Chip8::Chip8()
 {
@@ -17,6 +20,8 @@ Chip8::Chip8()
 	for (int i = 0; i < 64 * 32; ++i) {
 		display[i] = 0;
 	}
+
+	srand(static_cast<unsigned>(time(nullptr)));
 
 	I = 0;
 	sp = 0;
@@ -56,55 +61,69 @@ Chip8::~Chip8()
 {
 }
 
-void Chip8::loadROM(const std::string& filename)
+bool Chip8::loadROM(const std::string& filename)
 {
 	printf("Loading ROM: %s\n", filename.c_str());
 	FILE* rom = fopen(filename.c_str(), "rb");
 
 	if (!rom) {
 		std::cerr << "Error: could not open the ROM file: " << filename << std::endl;
-		return;
+		return false;
 	}
 
 	fseek(rom, 0, SEEK_END); // move to the end of the file
 	long size = ftell(rom);  // get the size
 	rewind(rom);             // rewind to the beginning
 
+	if (size < 0) {
+		std::cerr << "Error: could not determine the ROM size." << std::endl;
+		fclose(rom);
+		return false;
+	}
+
 	if (size > 4096 - 512) { // 4096 is the total memory size, 512 is the reserved space for the interpreter
 		std::cerr << "ROM size exceeds memory limit." << std::endl;
 		fclose(rom);
-		return;
+		return false;
 	}
 
 	// load ROM into memory, starting address = 0x200 in Chip-8
 	// there's no need to allocate memory dynamically since we have a fixed-size array
-	size_t read = fread(&memory[0x200], 1, size, rom);
-	if (read != size) {
+	size_t read = fread(&memory[0x200], 1, static_cast<size_t>(size), rom);
+	fclose(rom);
+
+	if (read != static_cast<size_t>(size)) {
 		std::cerr << "Error reading the ROM file." << std::endl;
+		return false;
 	}
 
 	printf("ROM loaded successfully, size: %ld bytes.\n", size);
-	fclose(rom);
+	return true;
 }
 
 
 void Chip8::emulateCycle()
 {
+	if (pc > 4094) {
+		std::cerr << "Error: program counter out of bounds." << std::endl;
+		exit(2);
+	}
+
 	opcode = memory[pc] << 8 | memory[pc + 1]; // fetch opcode
 
 	// opcode masks
 	uint8_t x = opcode >> 8 & 0x0F;  // lower 4 bits of the higher byte
 	uint8_t y = opcode >> 4 & 0x0F;  // higher 4 bits of the lower byte
-	uint8_t kk = opcode & 0xFF;      // lower byte 
-	uint8_t nnn = opcode & 0x0FFF;   // lower 12 bits 
+	uint8_t kk = opcode & 0xFF;      // lower byte
+	uint16_t nnn = opcode & 0x0FFF;  // lower 12 bits
 	uint8_t n = opcode & 0x0F;       // lower 4 bits
 
 	switch (opcode & 0xF000)
 	{ // first 4 bits of the upper byte of the opcode
 	case 0x0000:
-		switch (n)
+		switch (opcode)
 		{
-		case 0x0000: // Clear the display; CLS
+		case 0x00E0: // Clear the display; CLS
 			printf("Clearing display.\n");
 			for (int i = 0; i < 64 * 32; ++i) {
 				display[i] = 0;
@@ -112,7 +131,7 @@ void Chip8::emulateCycle()
 			printf("Display cleared.\n");
 			pc += 2;
 			break;
-		case 0x000E: // Return from subroutine; RET
+		case 0x00EE: // Return from subroutine; RET
 			printf("Returning from subroutine.\n");
 			if (sp == 0) {
 				std::cerr << "Error: stack underflow." << std::endl;
@@ -133,8 +152,12 @@ void Chip8::emulateCycle()
 		break;
 	case 0x2000: // CALL addr
 		printf("Calling subroutine at address: %03X\n", nnn);
+		if (sp >= 16) {
+			std::cerr << "Error: stack overflow." << std::endl;
+			return;
+		}
+		stack[sp] = pc + 2;
 		++sp;
-		stack[sp] = pc;
 		pc = nnn;
 		break;
 	case 0x3000: // 3xkk; SE Vx, byte;
@@ -146,7 +169,7 @@ void Chip8::emulateCycle()
 			pc += 2;
 		}
 		break;
-	case 0x4000: // SNE Vx, byte 
+	case 0x4000: // SNE Vx, byte
 		printf("Skipping next instruction if V%X != %02X\n", x, kk);
 		if (V[x] != kk) {
 			pc += 4;
@@ -156,12 +179,16 @@ void Chip8::emulateCycle()
 		}
 		break;
 	case 0x5000: // SE Vx, Vy
+		if (n != 0) {
+			printf("Unknown opcode: %04X\n", opcode);
+			exit(3);
+		}
 		printf("Skipping next instruction if V%X == V%X\n", x, y);
 		if (V[x] == V[y]) {
 			pc += 4;
 		}
 		else {
-			pc += 2; 
+			pc += 2;
 		}
 		break;
 	case 0x6000: // LD Vx, byte
@@ -177,7 +204,7 @@ void Chip8::emulateCycle()
 	case 0x8000:
 		switch (n)
 		{
-		case 0x0000: // 8XY0; LD Vx, Vy 
+		case 0x0000: // 8XY0; LD Vx, Vy
 			printf("Loading V%X into V%X\n", y, x);
 			V[x] = V[y];
 			pc += 2;
@@ -197,38 +224,48 @@ void Chip8::emulateCycle()
 			V[x] ^= V[y];
 			pc += 2;
 			break;
-		case 0x0004: // 8XY4; ADD Vx, Vy
+		case 0x0004: { // 8XY4; ADD Vx, Vy
 			printf("Adding V%X to V%X\n", y, x);
 			uint16_t sum = V[x] + V[y];
-			V[0xF] = (sum > 255) ? 1 : 0; // set carry flag if overflow occurs
-			printf("Carry flag set to %d\n", V[0xF]);
+			uint8_t flag = (sum > 255) ? 1 : 0; // set carry flag if overflow occurs
+			printf("Carry flag set to %d\n", flag);
 			V[x] = sum & 0xFF; // store only the lower 8 bits
+			V[0xF] = flag;
 			pc += 2;
 			break;
-		case 0x0005: // 8XY5; SUB Vx, Vy
+		}
+		case 0x0005: { // 8XY5; SUB Vx, Vy
 			printf("Subtracting V%X from V%X\n", y, x);
-			V[0xF] = (V[x] >= V[y]) ? 1 : 0; // set carry flag if Vx > Vy
+			uint8_t flag = (V[x] >= V[y]) ? 1 : 0; // set carry flag if Vx > Vy
 			V[x] -= V[y];
+			V[0xF] = flag;
 			pc += 2;
 			break;
-		case 0x0006: // 8XY6; SHR Vx {, Vy}
+		}
+		case 0x0006: { // 8XY6; SHR Vx {, Vy}
 			printf("Shifting V%X right\n", x);
-			V[0xF] = V[x] & 0x01;
+			uint8_t flag = V[x] & 0x01;
 			V[x] >>= 1; // shift right
+			V[0xF] = flag;
 			pc += 2;
 			break;
-		case 0x0007: // 8XY7; SUBN Vx, Vy
+		}
+		case 0x0007: { // 8XY7; SUBN Vx, Vy
 			printf("Subtracting V%X from V%X\n", x, y);
-			V[0xF] = (V[y] >= V[x]) ? 1 : 0; // set carry flag if Vy > Vx
+			uint8_t flag = (V[y] >= V[x]) ? 1 : 0; // set carry flag if Vy > Vx
 			V[x] = V[y] - V[x];
+			V[0xF] = flag;
 			pc += 2;
 			break;
-		case 0x000E: // 8XYE; SHL Vx {, Vy}
+		}
+		case 0x000E: { // 8XYE; SHL Vx {, Vy}
 			printf("Shifting V%X left\n", x);
-			V[0xF] = (V[x] & 0x80) ? 1 : 0;  // set carry flag if the highest bit is set (1)
+			uint8_t flag = (V[x] & 0x80) ? 1 : 0;  // set carry flag if the highest bit is set (1)
 			V[x] <<= 1; // shift left
+			V[0xF] = flag;
 			pc += 2;
 			break;
+		}
 		default:
 			// Unknown opcode
 			printf("Unknown opcode: %04X\n", opcode);
@@ -236,6 +273,10 @@ void Chip8::emulateCycle()
 		}
 		break;
 	case 0x9000: // 9XY0; SNE Vx, Vy
+		if (n != 0) {
+			printf("Unknown opcode: %04X\n", opcode);
+			exit(3);
+		}
 		if (V[x] != V[y]) {
 			printf("Skipping next instruction because V%X != V%X\n", x, y);
 			pc += 4;
@@ -252,17 +293,17 @@ void Chip8::emulateCycle()
 		break;
 	case 0xB000: // BNNN; JP V0, addr
 		printf("Jumping to address: %03X + V0\n", nnn);
-		pc = nnn + V[0];
+		pc = (nnn + V[0]) & 0xFFF;
 		break;
 	case 0xC000: // CXKK; RND Vx, byte
 		printf("Setting V%X to random value ANDed with %02X\n", x, kk);
-		V[x] = (rand() % 0xFF) & kk; // generate a random byte and AND with kk
+		V[x] = (rand() & 0xFF) & kk; // generate a random byte and AND with kk
 		pc += 2; // move to the next instruction
 		break;
-	case 0xD000: // DXYN; DRW Vx, Vy, nibble
+	case 0xD000: { // DXYN; DRW Vx, Vy, nibble
 		printf("Drawing sprite at V%X, V%X with %d bytes\n", x, y, n);
 
-		// é aqui que o filho chora e a mãe não vê
+		// Ã© aqui que o filho chora e a mÃ£e nÃ£o vÃª
 
 		/*
 		*	From Cowgod's documentation:
@@ -284,13 +325,13 @@ void Chip8::emulateCycle()
 			I still need to understand some details about how the display works.
 		*/
 		for (int i = 0; i < n; ++i) { // for each vertical line of the sprite
-			spriteLine = memory[I + i]; // load current sprite line from memory (1 byte per line ~ 8 bits long always)
+			spriteLine = memory[(I + i) & 0xFFF]; // load current sprite line from memory (1 byte per line ~ 8 bits long always)
 			uint8_t currentY = (posY + i) % 32; // Wrap-around if the sprite goes off the bottom edge
 			for (int j = 0; j < 8; ++j) { // for each horizontal pixel in the line (from 7=left (MSB) to 0=right (LSB))
-				uint8_t currentX = (posX + (7 - j)) % 64;  // Wrap-around if the sprite goes off the right edge
+				uint8_t currentX = (posX + j) % 64;  // Wrap-around if the sprite goes off the right edge
 				int displayIndex = currentY * 64 + currentX; // calculate the screen index
 
-				if (spriteLine & (1 << (7 - j))) { // check if the current pixel is set in the sprite line
+				if (spriteLine & (0x80 >> j)) { // check if the current pixel is set in the sprite line
 					if (display[displayIndex] == 1) { // if the pixel is already set
 						V[0xF] = 1; // set collision flag
 					}
@@ -301,26 +342,27 @@ void Chip8::emulateCycle()
 		}
 		pc += 2;
 		break;
+	}
 	case 0xE000:
-		switch (n)
+		switch (kk)
 		{
-		case 0x000E:
-			if (keypad[V[x]] != 0) { // EX9E; SKP Vx
-				printf("Skipping next instruction because key %X is pressed\n", V[x]);
+		case 0x009E:
+			if (keypad[V[x] & 0x0F] != 0) { // EX9E; SKP Vx
+				printf("Skipping next instruction because key %X is pressed\n", V[x] & 0x0F);
 				pc += 4;
 			}
 			else {
-				printf("Not skipping next instruction because key %X is not pressed\n", V[x]);
+				printf("Not skipping next instruction because key %X is not pressed\n", V[x] & 0x0F);
 				pc += 2;
 			}
 			break;
-		case 0x0001:
-			if (keypad[V[x]] == 0) { // EXA1; SKNP Vx
-				printf("Skipping next instruction because key %X is not pressed\n", V[x]);
+		case 0x00A1:
+			if (keypad[V[x] & 0x0F] == 0) { // EXA1; SKNP Vx
+				printf("Skipping next instruction because key %X is not pressed\n", V[x] & 0x0F);
 				pc += 4;
 			}
 			else {
-				printf("Not skipping next instruction because key %X is pressed\n", V[x]);
+				printf("Not skipping next instruction because key %X is pressed\n", V[x] & 0x0F);
 				pc += 2;
 			}
 			break;
@@ -337,7 +379,7 @@ void Chip8::emulateCycle()
 			V[x] = delay_timer;
 			pc += 2;
 			break;
-		case 0x000A: // FX0A; LD Vx, K
+		case 0x000A: { // FX0A; LD Vx, K
 			bool keyPressed = false;
 			printf("Waiting for key press to load into V%X\n", x);
 			for (int i = 0; i < 16; ++i) { // check if any key is pressed
@@ -350,11 +392,11 @@ void Chip8::emulateCycle()
 			}
 
 			if (!keyPressed) {
-				std::cerr << "Error: no key pressed." << std::endl;
 				return; // no key pressed, cannot continue
 			}
 			pc += 2;
 			break;
+		}
 		case 0x0015: // FX15; LD DT, Vx
 			printf("Setting delay timer to V%X\n", x);
 			delay_timer = V[x];
@@ -367,42 +409,33 @@ void Chip8::emulateCycle()
 			break;
 		case 0x001E: // FX1E; ADD I, Vx
 			printf("Adding V%X to I\n", x);
-			uint16_t newI = I + V[x];
-			if (newI > 0xFFF) { // if I overflows
-				V[0xF] = 1;  
-				I = 0xFFF;
-			}
-			else {
-				I = newI;
-			}
+			I = (I + V[x]) & 0xFFF;
 			pc += 2;
 			break;
 		case 0x0029: // FX29; LD F, Vx
 			printf("Setting I to the location of sprite for character in V%X\n", x);
-			I = V[x] * 5; // each character sprite is 5 bytes long
+			I = (V[x] & 0x0F) * 5; // each character sprite is 5 bytes long
 			pc += 2;
 			break;
 		case 0x0033: // FX33; LD B, Vx
 			printf("Storing BCD of V%X in memory at I\n", x);
-			memory[I] = V[x] / 100;
-			memory[I + 1] = (V[x] / 10) % 10;
-			memory[I + 2] = V[x] % 10;
+			memory[I & 0xFFF] = V[x] / 100;
+			memory[(I + 1) & 0xFFF] = (V[x] / 10) % 10;
+			memory[(I + 2) & 0xFFF] = V[x] % 10;
 			pc += 2;
 			break;
 		case 0x0055: // FX55; LD [I], Vx
 			printf("Storing V0 to V%X in memory starting at I\n", x);
 			for (int i = 0; i <= x; ++i) {
-				memory[I + i] = V[i];
+				memory[(I + i) & 0xFFF] = V[i];
 			}
-			I += x + 1; // move I to the next free location
 			pc += 2;
 			break;
 		case 0x0065: // FX65; LD Vx, [I]
 			printf("Loading memory from I to V0 to V%X\n", x);
 			for (int i = 0; i <= x; ++i) {
-				V[i] = memory[I + i];
+				V[i] = memory[(I + i) & 0xFFF];
 			}
-			I += x + 1; // move I to the next free location
 			pc += 2;
 			break;
 		default:
@@ -413,5 +446,16 @@ void Chip8::emulateCycle()
 	default:
 		printf("Unknown opcode: %04X\n", opcode);
 		exit(3);
+	}
+}
+
+void Chip8::updateTimers()
+{
+	if (delay_timer > 0) {
+		--delay_timer;
+	}
+
+	if (sound_timer > 0) {
+		--sound_timer;
 	}
 }
