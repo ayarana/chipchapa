@@ -25,6 +25,7 @@ Chip8::Chip8()
 
 	I = 0;
 	sp = 0;
+	waitKey = -1;
 	pc = 0x200;
 
 	opcode = 0;
@@ -226,8 +227,8 @@ void Chip8::emulateCycle()
 			break;
 		}
 		case 0x0006: { // 8XY6; SHR Vx {, Vy}
-			uint8_t flag = V[x] & 0x01;
-			V[x] >>= 1; // shift right
+			uint8_t flag = V[y] & 0x01;
+			V[x] = V[y] >> 1; // shift right
 			V[0xF] = flag;
 			pc += 2;
 			break;
@@ -240,8 +241,8 @@ void Chip8::emulateCycle()
 			break;
 		}
 		case 0x000E: { // 8XYE; SHL Vx {, Vy}
-			uint8_t flag = (V[x] & 0x80) ? 1 : 0;  // set carry flag if the highest bit is set (1)
-			V[x] <<= 1; // shift left
+			uint8_t flag = (V[y] & 0x80) ? 1 : 0;  // set carry flag if the highest bit is set (1)
+			V[x] = V[y] << 1; // shift left
 			V[0xF] = flag;
 			pc += 2;
 			break;
@@ -297,6 +298,8 @@ void Chip8::emulateCycle()
 		/*
 			I don't know if this is working correctly, but I'm going to assume it is for now.
 			I still need to understand some details about how the display works.
+			UPDATE 11/28/2026 - NOW IT WORKS!!!
+			I just needed to add 0xFFF and 0x80 >> j _/|\_ #peace
 		*/
 		for (int i = 0; i < n; ++i) { // for each vertical line of the sprite
 			spriteLine = memory[(I + i) & 0xFFF]; // load current sprite line from memory (1 byte per line ~ 8 bits long always)
@@ -349,18 +352,22 @@ void Chip8::emulateCycle()
 			pc += 2;
 			break;
 		case 0x000A: { // FX0A; LD Vx, K
-			bool keyPressed = false;
-			for (int i = 0; i < 16; ++i) { // check if any key is pressed
-				if (keypad[i] != 0) {
-					V[x] = i; // load the key index into Vx
-					keyPressed = true;
-					break;
+			if (waitKey < 0) {
+				for (int i = 0; i < 16; ++i) { // check if any key is pressed
+					if (keypad[i] != 0) {
+						waitKey = i;
+						break;
+					}
 				}
+				return;
 			}
 
-			if (!keyPressed) {
-				return; // no key pressed, cannot continue
+			if (keypad[waitKey] != 0) {
+				return;
 			}
+
+			V[x] = waitKey; // load the key index into Vx
+			waitKey = -1;
 			pc += 2;
 			break;
 		}
@@ -390,12 +397,14 @@ void Chip8::emulateCycle()
 			for (int i = 0; i <= x; ++i) {
 				memory[(I + i) & 0xFFF] = V[i];
 			}
+			I += x + 1;
 			pc += 2;
 			break;
 		case 0x0065: // FX65; LD Vx, [I]
 			for (int i = 0; i <= x; ++i) {
 				V[i] = memory[(I + i) & 0xFFF];
 			}
+			I += x + 1;
 			pc += 2;
 			break;
 		default:

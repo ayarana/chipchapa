@@ -13,6 +13,7 @@ private:
 	uint8_t sp;                 // stack pointer
 	uint8_t delay_timer;
 	uint8_t sound_timer;
+	int8_t waitKey;
 
 	// 16 bit
 	uint16_t I;                 // index register

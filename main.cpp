@@ -4,7 +4,7 @@
 #include "chip8.h"
 
 static const int SCALE = 12;
-static const int CYCLES_PER_FRAME = 10;
+static const int CYCLES_PER_FRAME = 20;
 
 static int mapKey(SDL_Scancode scancode)
 {
