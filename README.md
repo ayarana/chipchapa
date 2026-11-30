@@ -1,5 +1,10 @@
 # chipchapa
 <div align="center">
+
+![C++](https://img.shields.io/badge/Language-C%2B%2B17-00599C?logo=c%2B%2B) ![SDL3](https://img.shields.io/badge/Graphics-SDL3-blue?logo=sdl) ![CMake](https://img.shields.io/badge/Build-CMake-green?logo=cmake) ![Ninja](https://img.shields.io/badge/Build-Ninja-lightgrey) ![License](https://img.shields.io/badge/License-MIT-yellow) ![Emulator](https://img.shields.io/badge/Emulator-CHIP--8-purple) ![Status](https://img.shields.io/badge/Status-WIP-orange)
+
+![Last commit](https://img.shields.io/github/last-commit/ayarana/chipchapa) ![Stars](https://img.shields.io/github/stars/ayarana/chipchapa) ![Issues](https://img.shields.io/github/issues/ayarana/chipchapa) ![Repo size](https://img.shields.io/github/repo-size/ayarana/chipchapa) ![Top language](https://img.shields.io/github/languages/top/ayarana/chipchapa)
+
 <img src="./images/chipichapapink.jpg" width="400px" alt="Chipi Chapa cats" />
 
 <span style="font-size:10px">chipi chipi chapa ~</span>
